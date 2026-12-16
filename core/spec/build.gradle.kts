@@ -29,7 +29,20 @@ val convertProfiles by tasks.registering(JavaExec::class) {
     // D2: upstream folders without a curated entry, skipped on purpose (ProfilesTest pins the list).
     val unconverted = layout.projectDirectory.file("upstream-feedback/unconverted.txt")
     val examples = upstream.dir("examples")
-    inputs.dir(examples).withPathSensitivity(PathSensitivity.RELATIVE)
+    // A file tree, not inputs.dir: a missing directory is an empty tree here, so the check in
+    // doFirst below can name the fix (init the submodule) instead of Gradle's generic
+    // input-file validation error. CONTRIBUTING promises exactly that message.
+    inputs.files(fileTree(examples.asFile)).withPathSensitivity(PathSensitivity.RELATIVE)
+    doFirst {
+        val dir = examples.asFile
+        if (!dir.isDirectory) {
+            throw GradleException(
+                "Upstream examples not found at $dir. The third_party/cleanyourtv submodule is not " +
+                    "initialised; run `git submodule update --init` (or clone with --recurse-submodules) " +
+                    "and build again."
+            )
+        }
+    }
     inputs.file(meta).withPathSensitivity(PathSensitivity.RELATIVE)
     // The careful brand sets (D26 amendment) read the categories in facts.tsv, beside profile-meta.json.
     inputs.file(layout.projectDirectory.file("src/main/resources/tv/cleanyour/core/spec/facts.tsv")).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -45,7 +58,28 @@ val convertProfiles by tasks.registering(JavaExec::class) {
 }
 
 // The three bundled themes, from the pinned upstream themes/ folder.
+val themesDir = upstream.dir("themes")
+// The missing-submodule guard for bundleThemes (convertProfiles has its own): a Sync whose
+// source folder is missing is skipped as NO-SOURCE and copies nothing silently, so the guard
+// is a separate always-run task the Sync depends on.
+val checkUpstreamThemes by tasks.registering {
+    group = "verification"
+    description = "Fails when the upstream themes folder is missing (submodule not initialised)."
+    // Only the path string is captured: a Directory from script scope is not cache-serialisable.
+    val dirPath = themesDir.asFile.absolutePath
+    doLast {
+        val dir = File(dirPath)
+        if (!dir.isDirectory) {
+            throw GradleException(
+                "Upstream themes not found at $dir. The third_party/cleanyourtv submodule is not " +
+                    "initialised; run `git submodule update --init` (or clone with --recurse-submodules) " +
+                    "and build again."
+            )
+        }
+    }
+}
 val bundleThemes by tasks.registering(Sync::class) {
+    dependsOn(checkUpstreamThemes)
     from(upstream.dir("themes")) {
         include("default/config.json", "aurora/config.json", "aurora/wallpaper.jpg", "six-columns/config.json")
         into("tv/cleanyour/core/spec/themes")

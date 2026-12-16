@@ -467,3 +467,175 @@ The 664 failures are the same stripped-media failures Pass 1 classified
   disk state) but not exercised; no emulator run was made to test it.
 - Site pages were checked as data and by `node --check` only; no browser
   rendering check was done.
+
+---
+
+# Ember Pass 3 — cleanyourtv-app (targeted: buildability, README accuracy, TV-safety, 2026-12-15)
+
+## Result
+
+Two defects cleared the bar and were fixed: the build failed cryptically
+without the submodule although CONTRIBUTING promises an actionable message,
+and the README's "Check the download" commands named a years-old APK
+(`cleanyourtv-0.2.0.apk`) that no current download matches. Everything else
+checked under the three themes was verified accurate or already guarded.
+Nothing was added to any disable list. Pass 1's dock/media findings and
+Pass 2's fix were not redone. Two files changed
+(`core/spec/build.gradle.kts`, `README.md`) plus this section.
+
+## Environment and method
+
+- Same stripped tree (media absent; missing images/APKs are not defects and
+  no placeholder was created). JDK 21.0.13.1 (`~/jdks/jdk21`) and the Android
+  SDK reused from Pass 1 (`JAVA_HOME`/`ANDROID_HOME`, no `local.properties`).
+- The `third_party/cleanyourtv` submodule arrived empty and was restored
+  empty afterwards. For the positive-path runs only, it was linked to the
+  Pass 1 clone at `/tmp/cyt-upstream` (verified at the pinned
+  `b06ab21105c49900cb1ed76b24414dba1e21d0db`) and unlinked after. Test
+  scratch used `TMPDIR=~/pass3-tmp` per Pass 2 (removed afterwards).
+- No emulator, no commit/push/remote change. Build output from this pass
+  was cleaned; a final timestamp scan shows only the two files below
+  (plus this section) modified after Pass 2.
+
+## Fixes applied
+
+1. **Missing submodule: cryptic build failure where CONTRIBUTING promises
+   instructions.** A clone without `--recurse-submodules` (the common
+   mistake) failed `:core:spec:convertProfiles` with Gradle's generic
+   "Input file does not exist … Make sure the directory exists", while
+   CONTRIBUTING.md says "without it the build stops and tells you to run
+   `git submodule update --init`". Evidence before the fix: that exact
+   validation error from a run with the submodule empty. Fix in
+   `:core:spec/build.gradle.kts`:
+   - `convertProfiles`: the upstream `examples` input is now a file tree
+     (a missing folder is an empty tree, so validation no longer pre-empts
+     the check) and a `doFirst` guard throws a `GradleException` naming the
+     directory and the fix (`git submodule update --init`, or clone with
+     `--recurse-submodules`).
+   - `bundleThemes`: the same guard as a new always-run `checkUpstreamThemes`
+     task the Sync depends on. A first attempt as a `doFirst` on the Sync
+     itself never ran — Gradle skips a Sync with a missing source as
+     NO-SOURCE — and capturing a script-scope `Directory` broke the
+     configuration cache; the shipped form captures only the path string.
+   Verified after the fix, submodule empty: both tasks fail with the
+   submodule message, on a stored and on a reused configuration cache with
+   no problems. Verified with the pinned submodule linked: both tasks and
+   `checkModuleGraph` succeed, both tasks are UP-TO-DATE on re-run (the
+   file-tree input still tracks content), `:core:spec:test` is unchanged
+   (below). No committed regression test: this repo has no Gradle TestKit
+   harness (no `gradleTestKit` dependency in `gradle/libs.versions.toml`;
+   the build-logic tests are pure unit tests), and the guard lives in a
+   build script, so it is pinned by the direct Gradle runs above, not by a
+   unit test. Disclosure: one build-internal task added
+   (`checkUpstreamThemes`), one input declaration changed
+   (`inputs.dir` → file tree); no user-visible behaviour changes.
+2. **README download-check commands name the wrong APK.** `README.md`
+   told readers to `sha256sum cleanyourtv-0.2.0.apk`, but the current
+   release is 0.4.8 (`versionName` in `app/build.gradle.kts`) and release
+   assets are named `cleanyourtv-X.Y.Z.apk` (`scripts/publish-release.sh`,
+   CONTRIBUTING), so the commands as written fail on the latest download.
+   Changed both lines to `cleanyourtv-0.4.8.apk`. (Touches no code; the
+   signer hash beside it already matches
+   `docs/release-signer.sha256`.)
+
+## Test and build results (exact, Pass 3)
+
+Targeted runs only — Passes 1–2 ran the full suite (3285/3287 tests, same
+664 stripped-media failures) on code this pass did not touch outside
+`:core:spec` task wiring and README text.
+
+- Without the submodule: `:core:spec:convertProfiles` and
+  `:core:spec:bundleThemes` fail with the new submodule message
+  (stored + reused configuration cache, no cache problems).
+- With the pinned submodule linked: `:core:spec:convertProfiles`,
+  `:core:spec:bundleThemes`, `checkModuleGraph` — BUILD SUCCESSFUL;
+  converter log: "173 profiles … sure sets for Amazon, Hisense, Panasonic,
+  Philips, Sony, TCL, XGIMI, Xiaomi, …" (see README check below).
+- `:core:spec:test`: 180 tests, 1 failure, 0 errors — the same single
+  failure Passes 1–2 classified (`LauncherConfigCodecTest` "cinema: a
+  picture exactly when the look shows one", the stripped wallpaper JPG).
+- `:core:planner:test` (downstream consumer of the generated
+  `profiles.json`, outputs deleted to force re-execution): 173 tests,
+  0 failures — restored FROM-CACHE on identical inputs.
+- `./gradlew assembleDebug --dry-run`: BUILD SUCCESSFUL; `:app:assembleDebug`
+  resolves over both flavours, so the README's `./gradlew check
+  assembleDebug` command names real tasks (CI runs the same pair).
+- Python: `python3 -m unittest discover -s scripts/tests` — 53 tests, OK.
+
+## README accuracy (verified, no change beyond fix 2)
+
+- Counts: 173 profiles in `profile-meta.json`; the detailed per-brand
+  numbers are exact (Xiaomi 29, TCL 26, Sony 22). Android 9+ matches
+  `MIN_SDK = 28` in build-logic `Support.kt`; the 150-second watchdog
+  matches `WATCHDOG_SECONDS = 150` in `DefaultPlanner.kt`; the signer
+  SHA-256 matches `docs/release-signer.sha256`; the screen-lock
+  requirement is wired (`ScreenLock`/`hasScreenLock()` in `AppGraph`);
+  manifest permissions match the Privacy section's list.
+- Links/anchors: `docs/history/README.md` exists;
+  `CONTRIBUTING.md#propose-a-tv-profile` resolves to a real heading; the
+  in-page anchors (#how-it-works, #safe-by-design, #supported-tvs) match
+  headings. Image paths under `docs/images/` do not resolve in this
+  stripped tree — by instruction, not defects, and no placeholder made.
+- "What your TV gets": every named model (MiTV-MZTU1/MOEU1, Strong
+  LEAP-S1, Toshiba hamamatsucho, MI MiProjM05) is corroborated by a
+  `Graduated` row in `HomeSwitchRisk.kt` with matching makers/SDKs and by
+  the 0.4.8 changelog entry. The eight brand-fallback brands named in the
+  README are exactly the converter's full sure sets (log above).
+- Brand count "47": unchanged. Pass 1 item 1 stands — Pass 3 added data
+  both ways (the site data lists `SkyworthDigital` as its own brand row,
+  while the upstream profile's marketing brand is Wanbo and its device
+  maker is SkyworthDigital), so owner intent still cannot be proved from
+  the tree and flipping the number would be a coin toss.
+
+## TV-safety (fresh targeted sweep; no list changed, nothing added)
+
+Re-counted from `profile-meta.json` (173 profiles) against `Denylist`:
+
+- `ask: false` packages containing launcherx, gms, vending, systemui,
+  settings (`android.settings`/`tv.settings`), bluetooth, hdmi,
+  inputmethod or keyboard: **zero**. The matches under those words are all
+  `ask: true` (3 bluetooth, 3 inputmethod, 1 keyboard), and an active
+  keyboard/screensaver is additionally protected at plan time
+  (`Denylist.reason` reads the snapshot).
+- `com.google.android.apps.tv.launcherx` appears only as a stock launcher
+  (61 profiles), never as a default-off package; stock-launcher handling
+  stays with the home screen switch under its quirk rules.
+- The 38 broad-word `ask: false` hits classify as: substring false
+  positives (`com.tcl.atomic.servicecenter`, `…disclaimercustomization`
+  matched "ime"), first-run initializers upstream lists switch off after
+  setup (`com.google.android.partnersetup` ×15,
+  `com.google.android.onetimeinitializer` ×15, `com.amazon.dummy.settings`
+  ×1 — reboot-tested profiles, no in-tree evidence of harm), and the
+  tungsten setup wizard ×2, which sits in `Denylist.setupWizards` +
+  `home` category and may go off only through the gated home switch.
+- One denylist-over-profile case confirmed live: a profile lists
+  `com.haier.launcher.haiermatrix` as `ask: false`, but it is in
+  `Denylist.vendorHomes`, and the denylist sits above every profile, so it
+  is never switched off by default. No entry was added to any list.
+
+## Found, not fixed
+
+- Pass 1 items 1–5 and Pass 2's two noted items stand unchanged (brand
+  count wording, two unused strings, `PlanId` format, `SecretBox`
+  empty-plaintext refusal, empty `:adb:pairing`, `RestoreBundleReader`
+  without a production caller). Pass 3 found no new evidence against any
+  of those dispositions.
+- The guarded tasks still require the submodule content itself: this fix
+  makes the failure actionable, it does not (and must not) make the build
+  pass without the pinned upstream data, since `profiles.json` and the
+  themes are converted from it at build time.
+
+## Unverified (plainly)
+
+- No emulator, device or real-TV run (ordered). No clean-checkout build
+  with the real bundled launcher/curtain APKs and picture media was done —
+  they are stripped in this tree, so `check` still fails here on the pin
+  tasks and screenshot/media tests exactly as in Passes 1–2. The
+  submodule-guard positive path was verified against the pinned upstream
+  commit `b06ab21` linked from a local clone, then restored empty.
+- The full 3287-test suite was not re-run this pass (see above); the
+  witnesses are `:core:spec:test`, `:core:planner:test`,
+  `checkModuleGraph`, the two guarded tasks in both submodule states,
+  and the Python tests.
+- Release signing, F-Droid/Play flows and site rendering were not run;
+  their Python unit tests pass. No browser check of `site/` was done.
