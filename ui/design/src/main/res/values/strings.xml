@@ -122,6 +122,12 @@
     <string name="cyt_photo_dim">Darken, so the clock and names stand out: {dim}%</string>
     <string name="cyt_photo_dim_cd">Darken, so the clock and names stand out</string>
     <string name="cyt_photo_use">Use this crop</string>
+    <string name="cyt_photo_zoom_in">Zoom in</string>
+    <string name="cyt_photo_zoom_out">Zoom out</string>
+    <string name="cyt_photo_pan_left">Pan left</string>
+    <string name="cyt_photo_pan_right">Pan right</string>
+    <string name="cyt_photo_pan_up">Pan up</string>
+    <string name="cyt_photo_pan_down">Pan down</string>
     <string name="cyt_photo_unreadable">This photo can\'t be read. Try another one.</string>
     <string name="cyt_photo_too_big">This photo couldn\'t be made small enough for the TV. Try another one.</string>
     <string name="cyt_cancel">Cancel</string>

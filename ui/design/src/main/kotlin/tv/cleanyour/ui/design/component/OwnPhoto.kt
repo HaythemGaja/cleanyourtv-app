@@ -23,14 +23,22 @@ object OwnPhoto {
     val sizes = listOf(1920 to 1080, 1600 to 900, 1280 to 720)
     val qualities = (85 downTo 60 step 5).toList()
 
+    // The power-of-two sample that brings `longSide` to at most WORKING_LONG_SIDE (the largest such
+    // sample at least 1): a 5000 px photo decodes at half size (2500 px), not full size. The old loop
+    // stopped one doubling early, leaving up to just under twice WORKING_LONG_SIDE decoded (up to
+    // four times the pixels) on low-memory phones.
+    fun sampleSizeFor(longSide: Int): Int {
+        var sample = 1
+        while (longSide > WORKING_LONG_SIDE * sample) sample *= 2
+        return sample
+    }
+
     // The photo at a working size (its long side at most WORKING_LONG_SIDE), or null when it does not
     // decode. The picker's grant is short lived, so this runs at once.
     fun decode(resolver: ContentResolver, uri: Uri): Bitmap? = runCatching {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val long = max(info.size.width, info.size.height)
-            var sample = 1
-            while (long / (sample * 2) >= WORKING_LONG_SIDE) sample *= 2
+            val sample = sampleSizeFor(max(info.size.width, info.size.height))
             if (sample > 1) decoder.setTargetSampleSize(sample)
         }
     }.getOrNull()
@@ -39,7 +47,12 @@ object OwnPhoto {
     // quality 60 fits.
     fun make(photo: Bitmap, crop: Rect): ByteArray? {
         val part = Bitmap.createBitmap(photo, crop.left, crop.top, crop.width().coerceAtLeast(1), crop.height().coerceAtLeast(1))
-        return fit(sizes, qualities, MAX_BYTES) { w, h, q -> jpeg(scaled(part, w, h), q) }
+        // fit tries every quality of a size before the next size; scale each size once and encode
+        // the qualities from that bitmap, instead of rescaling the same crop up to six times.
+        val scaledBySize = HashMap<Pair<Int, Int>, Bitmap>()
+        return fit(sizes, qualities, MAX_BYTES) { w, h, q ->
+            jpeg(scaledBySize.getOrPut(w to h) { scaled(part, w, h) }, q)
+        }
     }
 
     // The first size and quality, in order, whose bytes fit `max`.

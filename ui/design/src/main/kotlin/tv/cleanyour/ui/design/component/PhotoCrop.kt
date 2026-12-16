@@ -4,7 +4,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -29,10 +33,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -113,9 +124,47 @@ fun PhotoCropContent(
     CropCancel(onCancel)
     SheetHeader(stringResource(R.string.cyt_photo_title), subtitle = stringResource(R.string.cyt_photo_body))
     val frameDescription = stringResource(R.string.cyt_photo_frame_cd)
+    // The non-touch path to the same crop: TalkBack actions and arrow/+/- keys move and zoom exactly
+    // as pinch and drag do. An arrow at the edge of the pan room is not consumed, so D-pad focus can
+    // still leave the frame; the frame shows an accent border while it holds focus.
+    fun zoomBy(factor: Float) { zoom = (zoom * factor).coerceIn(1f, 4f) }
+    fun panByKey(dx: Float, dy: Float): Boolean {
+        // As in the gesture below, an axis with no room at this zoom does not move (and does not
+        // consume the key, so focus can leave the frame).
+        val room = OwnPhoto.crop(photo.width, photo.height, zoom, 0f, 0f)
+        val nextX = if (photo.width - room.width() > 0) (panX + dx).coerceIn(-1f, 1f) else panX
+        val nextY = if (photo.height - room.height() > 0) (panY + dy).coerceIn(-1f, 1f) else panY
+        if (nextX == panX && nextY == panY) return false
+        panX = nextX; panY = nextY
+        return true
+    }
+    val cropActions = listOf(
+        CustomAccessibilityAction(stringResource(R.string.cyt_photo_zoom_in)) { zoomBy(CROP_ZOOM_STEP); true },
+        CustomAccessibilityAction(stringResource(R.string.cyt_photo_zoom_out)) { zoomBy(1f / CROP_ZOOM_STEP); true },
+        CustomAccessibilityAction(stringResource(R.string.cyt_photo_pan_left)) { panByKey(-CROP_PAN_STEP, 0f); true },
+        CustomAccessibilityAction(stringResource(R.string.cyt_photo_pan_right)) { panByKey(CROP_PAN_STEP, 0f); true },
+        CustomAccessibilityAction(stringResource(R.string.cyt_photo_pan_up)) { panByKey(0f, -CROP_PAN_STEP); true },
+        CustomAccessibilityAction(stringResource(R.string.cyt_photo_pan_down)) { panByKey(0f, CROP_PAN_STEP); true },
+    )
+    val frameFocus = remember { MutableInteractionSource() }
+    val frameFocused by frameFocus.collectIsFocusedAsState()
     BoxWithConstraints(
         Modifier.padding(top = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(CytTheme.shapes.medium).background(Color.Black)
-            .semantics { contentDescription = frameDescription },
+            .border(if (frameFocused) 2.dp else 0.dp, CytTheme.colors.accent, CytTheme.shapes.medium)
+            .focusable(interactionSource = frameFocus)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> panByKey(-CROP_PAN_STEP, 0f)
+                    Key.DirectionRight -> panByKey(CROP_PAN_STEP, 0f)
+                    Key.DirectionUp -> panByKey(0f, -CROP_PAN_STEP)
+                    Key.DirectionDown -> panByKey(0f, CROP_PAN_STEP)
+                    Key.Plus, Key.PageUp, Key.ChannelUp -> { zoomBy(CROP_ZOOM_STEP); true }
+                    Key.Minus, Key.PageDown, Key.ChannelDown -> { zoomBy(1f / CROP_ZOOM_STEP); true }
+                    else -> false
+                }
+            }
+            .semantics { contentDescription = frameDescription; customActions = cropActions },
     ) {
         val frameW = constraints.maxWidth.toFloat()
         Canvas(
@@ -148,6 +197,10 @@ fun PhotoCropContent(
     PrimaryButton(stringResource(R.string.cyt_photo_use), { onUse(zoom, panX, panY, dim) }, Modifier.padding(top = 16.dp), guardObscured = false)
     LookBody(after ?: stringResource(R.string.cyt_photo_after), Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp))
 }
+
+// One TalkBack/key step of the non-touch crop: zoom by a quarter, pan by a fifth of the room.
+private const val CROP_ZOOM_STEP = 1.25f
+private const val CROP_PAN_STEP = 0.2f
 
 // Cancel at the top start of the crop (spec 11.6), where a way out is looked for first.
 @Composable

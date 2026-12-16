@@ -50,6 +50,20 @@ class OwnPhotoTest {
         assertNull(OwnPhoto.fit(OwnPhoto.sizes, OwnPhoto.qualities, 10) { _, _, _ -> ByteArray(11) })
     }
 
+    // Pass 4: the decode must honour WORKING_LONG_SIDE (3200) — the old loop stopped one doubling
+    // early, so a 5000 px photo decoded at 5000 px (up to four times the intended pixels).
+    @Test fun theSampleSizeBoundsTheDecodedPhoto() {
+        val cases = mapOf(
+            800 to 1, 3200 to 1, 3201 to 2, 5000 to 2, 6399 to 2, 6400 to 2,
+            6401 to 4, 12000 to 4, 20000 to 8,
+        )
+        for ((longSide, expected) in cases) {
+            val sample = OwnPhoto.sampleSizeFor(longSide)
+            assertTrue(sample == expected, "long side $longSide: sample $sample, want $expected")
+            assertTrue(longSide / sample <= 3200, "long side $longSide decoded over 3200 at sample $sample")
+        }
+    }
+
     @Test fun theCropFollowsZoomAndPan() {
         assertEquals(android.graphics.Rect(0, 375, 4000, 2625), OwnPhoto.crop(4000, 3000, 1f, 0f, 0f))
         val left = OwnPhoto.crop(4000, 3000, 2f, -1f, -1f)

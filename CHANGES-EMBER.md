@@ -639,3 +639,199 @@ Re-counted from `profile-meta.json` (173 profiles) against `Denylist`:
   and the Python tests.
 - Release signing, F-Droid/Play flows and site rendering were not run;
   their Python unit tests pass. No browser check of `site/` was done.
+
+---
+
+# Ember Pass 4 — cleanyourtv-app (targeted: 32-bit TV performance, D-pad accessibility, 2026-12-16)
+
+## Result
+
+Three defects cleared the bar and were fixed: the picked-photo decode could
+arrive at nearly twice its stated working size (up to four times the pixels
+on low-memory hardware), making that photo re-scaled the same crop once per
+JPEG quality tried, and the crop's zoom/pan were reachable by touch only.
+Five files changed (`OwnPhoto.kt`, `PhotoCrop.kt`, `strings.xml`,
+`OwnPhotoTest.kt`, new `PhotoCropA11yTest.kt`) plus this section. Nothing
+was added to any disable list; no media was created; Passes 1–3 findings
+were not redone.
+
+## Environment and method
+
+- Same stripped tree (media absent; missing media are not defects and no
+  placeholder was created). JDK 21.0.13.1 (`~/jdks/jdk21`) and the Android
+  SDK reused (`JAVA_HOME`/`ANDROID_HOME`, no `local.properties`).
+- Test scratch used `TMPDIR=~/pass4-tmp` plus
+  `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=~/pass4-tmp` per Pass 2 (removed
+  afterwards). The `third_party/cleanyourtv` submodule was linked from the
+  Pass 1 clone at `/tmp/cyt-upstream` (verified at pinned `b06ab21`) for
+  the test runs and restored to its empty transfer state afterwards.
+- No emulator, no commit/push/remote change. Build output from this pass
+  was cleaned; a final timestamp scan shows only the five files above
+  (plus this section) modified after Pass 3.
+
+## Fixes applied
+
+1. **Picked-photo decode overshoots its working size.** `OwnPhoto.decode`
+   claimed a long side "at most WORKING_LONG_SIDE" (3200) but its loop
+   stopped one doubling early: a 5000 px photo decoded at 5000 px, a
+   12000 px photo at 6000 px — up to just under 6400 px, i.e. up to four
+   times the intended pixels (a 6400×4800 ARGB bitmap is ~123 MB before
+   any scaling, on exactly the low-memory phones where the picker runs).
+   Evidence: the loop arithmetic (`long / (sample * 2) >= 3200`) against
+   the comment's bound, tabulated in the new test. Fix in `OwnPhoto.kt`:
+   `sampleSizeFor(longSide)` returns the largest power of two at least 1
+   keeping the decoded long side at most 3200
+   (`while (longSide > 3200 * sample) sample *= 2`), and `decode` uses it.
+   Pinned by `OwnPhotoTest.theSampleSizeBoundsTheDecodedPhoto`
+   (800→1, 3200→1, 3201→2, 5000→2, 6399→2, 6400→2, 6401→4, 12000→4,
+   20000→8; decoded side at most 3200 throughout). Device decoder rounding
+   of the sample is unverified (see Unverified).
+2. **`OwnPhoto.make` re-scales the same crop for every quality.** `fit`
+   tries all six qualities of a size before the next size (order pinned by
+   the existing `theFirstSizeAndQualityThatFitsWins` test), and the encode
+   lambda called `scaled(part, w, h)` on every try — the same crop scaled
+   up to six times per size (18 worst case), each scale allocating its
+   halving intermediates. Fix: `make` memoises the scaled bitmap per size
+   and encodes the qualities from it. Output bytes are unchanged (same
+   bitmap, same encodes); the existing noisy-photo contract test
+   (`aNoisyPhotoFitsTheBudget`, at most 280 KB at a listed size) still
+   passes. No counting test was added: scale calls inside `make` are not
+   observable from outside without instrumentation, so the waste removal
+   is structural (one scale per size reached) over the pinned try order.
+3. **Photo crop zoom/pan unreachable without touch.** `PhotoCropContent`'s
+   frame took pinch/drag only (`detectTransformGestures` on the Canvas);
+   its semantics were a content description alone — no keyboard handler,
+   no accessibility actions. A TalkBack, switch, keyboard or D-pad user
+   could open the crop and press "Use this crop" at the default framing
+   but could not frame the photo. The dock editor already sets the
+   pattern this codebase follows (TalkBack actions instead of dragging);
+   the crop had no equivalent. Fix in `PhotoCrop.kt` (touch gesture
+   unchanged):
+   - the frame is focusable and shows a 2 dp accent border only while
+     focused (0 dp unfocused, so screenshots and touch visuals are
+     unchanged);
+   - custom accessibility actions "Zoom in/out", "Pan left/right/up/down"
+     (six new strings `cyt_photo_zoom_*`/`cyt_photo_pan_*`), one step =
+     zoom ×1.25, pan 0.2 of the room;
+   - keys: arrows pan (respecting the same per-axis room guard as the
+     gesture, and unconsumed at the pan edge so D-pad focus can leave the
+     frame), `+`/`PageUp`/`ChannelUp` zoom in, `−`/`PageDown`/
+     `ChannelDown` zoom out.
+   Pinned by the new `PhotoCropA11yTest` (2 tests): the TalkBack actions
+   and the key path each settle "Use this crop" on zoom 1.25 / panX 0.2
+   and back. The body line still says "Pinch and drag…" (text unchanged);
+   the alternatives sit alongside it.
+   Disclosure: one focusable element and six semantics actions added; no
+   layout, sizing or touch behaviour change.
+
+## Test and build results (exact, Pass 4)
+
+Targeted runs on the touched modules; the full suite was not re-run
+(Passes 1–2 ran it on code outside this pass's edits).
+
+- `:feature:launcher:testDebugUnitTest --tests "*OwnPhotoTest*"`:
+  4 tests, 0 failures (3 pre-existing incl. the noisy-photo contract,
+  1 new sample-size test).
+- `:ui:design:testDebugUnitTest --tests "*PhotoCropA11yTest*"`:
+  2 tests, 0 failures (both new).
+- `:ui:design:testDebugUnitTest` (full): 350 tests, 55 failures,
+  0 errors — the same 55 stripped-media failures as Passes 1–3
+  (`TvShots.image` on missing pictures); the count grew 348 → 350 from
+  the two new tests, all passing.
+- `:ui:design:lintDebug`: BUILD SUCCESSFUL, 0 errors.
+- Not run this pass: `:feature:launcher` full suite (259 tests, 109
+  stripped-media failures at baseline; the touched `OwnPhotoTest` class
+  above is the witness), APK assembly, release signing, Python tests
+  (no script touched).
+
+## What Pass 4 read fresh under the two themes (already sound, nothing changed)
+
+- **The TV-resident code is 32-bit-safe by construction.**
+  `:tv:curtain` is plain Java Canvas 2D: every paint, shader and path is
+  built once in the constructor, and the draw path allocates nothing per
+  frame (no `new` in any draw method). Frames are capped at 30 fps by
+  the Choreographer skip in `CurtainActivity`, minSdk 26, no Kotlin,
+  no AndroidX, no native code (the convention plugin even strips the
+  Kotlin stdlib), so there are no ABI splits to missing-configure: a
+  pure-Java APK runs on armeabi-v7a and arm64-v8a alike. Remote keys are
+  handled sanely there: D-pad/Enter/Menu are consumed, Back finishes by
+  default, and the curtain finishes itself when covered or after its
+  240 s dead-man without a cue.
+- **Phone UI focusability inventory.** All 27 `.clickable` sites plus
+  every `selectable`, Material3 Switch/Slider and text field are
+  focusable by Compose defaults; no `focusable(false)` exists in main
+  sources. The only `pointerInput` surfaces are the dock drag (TalkBack
+  actions exist, item 2 below), the look sheet's scrim tap (a redundant
+  shortcut — the "Keep choosing" button beside it is the real control),
+  and the photo crop (fixed above).
+- **Other perf paths already bounded.** `glass()` and
+  `scrollEdgeFade()` build brushes once per size via `drawWithCache`
+  (no offscreen layers, per their comments, verified in code);
+  screenshot thumbnails decode through a bounds-first sample capped at
+  `SCREENSHOT_MAX_SIDE`; gallery pictures decode on demand at sample 8.
+  The one infinite animation, the restart glyph's breathing glow, stops
+  the moment the TV answers and yields to reduced motion; the welcome
+  illustration plays once and rests. BouncyCastle (the largest jar
+  dependency) serves only Ed25519/Blake2b verification in `:core:trust`
+  and is pure Java; release R8 sizing is already gated at 8 MB.
+
+## Found, not fixed (with mechanism)
+
+1. **Keyboard/D-pad focus is invisible across the design system.** The
+   custom pill/row/selectable primitives (`Buttons.kt`, `Rows.kt`,
+   `ChoiceList.kt`, `SegmentedChoice.kt`, `StylePicker.kt`, …) use
+   `clickable`/`selectable` with ripple indication only; no primitive
+   collects focused state or draws a focus border (no `isFocused` /
+   `onFocusChanged` use in main sources outside the crop frame this pass).
+   Traversal and Enter/Space activation work mechanically, but on a TV
+   remote the focus position cannot be seen, so D-pad operation is blind.
+   Not fixed: the cure is a design-system-wide visual treatment (which
+   border, on which primitives) plus on-device verification, which this
+   pass's smallest-change bar and no-emulator order exclude. Sketch:
+   collect `isFocusedAsState` from the interaction source each primitive
+   already holds and draw the accent rim exactly as fix 3 does for the
+   crop frame. The phone app declares no leanback category; if TV-box
+   operation is ever a supported mode, this becomes the first fix.
+2. **Dock reorder needs TalkBack/switch or touch; D-pad alone cannot.**
+   `DockItem`'s row carries the Move/Take-out custom actions but is not
+   itself focusable, and the grip is `clearAndSetSemantics{}` by design;
+   a D-pad user can focus only the Take out button. Touch drag and the
+   TalkBack/switch actions both exist (the code comment states this
+   intent), so the unreachable case is specifically remote-without-
+   accessibility-service. Not fixed: a D-pad move mode (focusable rows,
+   arrow-key moving with at-edge release) is an interaction-design
+   decision touching the sheet's scroll/focus behaviour, beyond a
+   smallest-correct-change pass.
+3. **Curtain redraws at 30 fps even when reduced-motion frames repeat.**
+   `CurtainView.frame` calls `invalidate()` unconditionally. With motion
+   on, bobbing/breathing/dot-bounce make every frame genuinely
+   different, so the redraws are real; with motion off and no tween
+   window active, identical frames redraw at 30 fps until the next cue,
+   the finale, or the 240 s dead-man. Not fixed: a "settled" predicate
+   must span roughly fifteen tween windows (chip, band, silver, glow,
+   hole, flash, fade, finale…); a missed window freezes the curtain —
+   visible wrong behaviour traded against heat on a mains-powered TV.
+   The safe version needs per-stage frame tests first.
+4. **Pass 1–3 items stand unchanged** (brand count wording, two unused
+   strings, `PlanId` format, `SecretBox` empty-plaintext refusal, empty
+   `:adb:pairing`, `RestoreBundleReader` without a production caller).
+   Pass 4 found no new evidence against any of those dispositions, and
+   no entry was added to any disable/denylist.
+
+## Unverified (plainly)
+
+- No emulator, device or real-TV run (ordered). Unverified on hardware:
+  ImageDecoder's actual sampled pixel size for a given
+  `setTargetSampleSize` (the arithmetic bound is pinned, decoder
+  rounding is not); D-pad traversal of the crop frame on a TV box; the
+  focused frame border's appearance; curtain frame cost on a 32-bit TV
+  GPU; the bundled TV launcher's own performance/D-pad handling (its APK
+  is stripped from this tree and its source is not in it).
+- `:feature:launcher`'s full suite and its `PhotoCropContent` screenshot
+  were not re-run green here: untouched by edit, but blocked by the same
+  stripped-media baseline (109 failures) as Passes 1–3, and placeholders
+  are forbidden. The crop change draws nothing new unfocused, by
+  construction (0 dp border, semantics-only additions).
+- No APK was assembled this pass; the touched modules are witnessed by
+  their unit tests and `:ui:design:lintDebug` above. Release signing,
+  F-Droid/Play flows and site rendering were not run.
