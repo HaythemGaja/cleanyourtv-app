@@ -115,6 +115,7 @@ class DockEditorState(initial: List<DockApp>, columns: Int, val maxRows: Int = M
     fun remove(key: String) {
         apps = apps.filterNot { it.key == key }
         extraRow = false
+        endDragIfGone()
     }
 
     fun move(from: Int, to: Int) {
@@ -143,17 +144,26 @@ class DockEditorState(initial: List<DockApp>, columns: Int, val maxRows: Int = M
         val before = DockSnapshot(apps, extraRow)
         apps = apps.filterIndexed { i, _ -> rowOf(i) != row }
         extraRow = false
+        endDragIfGone()
         return before
     }
 
     fun restore(snapshot: DockSnapshot) {
         apps = snapshot.apps
         extraRow = snapshot.extraRow
+        endDragIfGone()
     }
 
     // The app being dragged and where its lifted copy is, in the editor's own coordinates.
     var dragging: String? by mutableStateOf(null)
         internal set
+
+    // The lifted row is invisible but its controls still take touches, so the dragged app can
+    // leave the list mid-drag; the drag then ends with it (dragBy clamps on apps.first()/last()).
+    private fun endDragIfGone() {
+        val key = dragging ?: return
+        if (apps.none { it.key == key }) dragging = null
+    }
     internal var ghostTop by mutableFloatStateOf(Float.NaN)
     internal var ghostHeight by mutableIntStateOf(0)
     internal var settling by mutableStateOf(false)

@@ -275,3 +275,195 @@ The following were read and found guarded. No change was made.
   `core/planner/build.gradle.kts`, `core/spec/build.gradle.kts`,
   `ui/design/build.gradle.kts`). These are build-script warnings for a
   future Gradle 10, not user defects. They were left unchanged.
+
+---
+
+# Ember Pass 2 — cleanyourtv-app (fresh eyes, 2026-12-15)
+
+## Result
+
+One defect cleared the bar and was fixed with a regression test: the dock
+editor could crash with `NoSuchElementException` when the app being dragged
+left the dock list mid-drag. Everything else Pass 2 read was already
+guarded. Two files changed (`DockEditor.kt`, `DockEditorStateTest.kt`)
+plus this section. No list gained a safety-critical package; no media was
+created; no commit or push was made.
+
+## Environment and method
+
+- Same tree and stripped-media state as Pass 1. JDK 21.0.13.1 from Pass 1
+  (`~/jdks/jdk21`) reused; no download. Android SDK via `ANDROID_HOME`
+  (no `local.properties` written).
+- The `third_party/cleanyourtv` submodule was linked from the Pass 1 clone
+  at `/tmp/cyt-upstream` (pinned `b06ab21`) for testing only, then restored
+  to its empty transfer state. Without it `:core:spec:convertProfiles`
+  fails (Pass 1, same cause).
+- This machine's `/tmp` quota for the user is exhausted: Robolectric's
+  native extraction (`libconscrypt_*.so`, `nativeruntime`) fails with
+  "Disk quota exceeded" even though `/tmp` shows free space (other users'
+  files), so every Robolectric test dies in setup. Workaround used for all
+  test runs below: `TMPDIR=~/pass2-tmp` plus
+  `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=~/pass2-tmp` (test workers ignore
+  `TMPDIR` alone). One intermediate run without it produced 1,819 setup
+  failures across the Android modules; those runs were discarded and
+  re-run. The temporary directory was removed afterwards.
+- No emulator was started. `scripts/__pycache__` created by the Python
+  tests and all Gradle build output were cleaned afterwards.
+
+## Fix applied
+
+**Dock drag crashes when the dragged app leaves the list mid-drag.**
+In `:ui:design`, `DockItem` renders the dragged row at alpha 0 — invisible,
+but its Take out button (48 dp target) and the TalkBack "Take out" action
+stay live, and "Remove row" stays tappable. A second touch can therefore
+take the dragged app out (or remove its row) while the drag gesture is
+live. `DockEditorState.remove`, `removeRow` and `restore` left
+`dragging` pointing at a key no longer in `apps`, and `dragBy` then reads
+`state.apps.first()` / `last()` for its clamp — an empty list (one-app
+dock, its only app taken out) throws `NoSuchElementException` inside the
+gesture handler. Fix: `remove`, `removeRow` and `restore` now end the
+drag when its app is gone (`endDragIfGone` in `DockEditorState`), which
+restores the invariant `dragBy` already assumed (`move` also guards its
+index). Evidence before the fix: two new tests in `DockEditorStateTest`
+failed with `dragging` still set (`com.example.app0`); after the fix both
+pass. No behaviour changes when the dragged app stays in the list.
+
+## Test and build results (exact, Pass 2)
+
+Kotlin and JVM tests: 3287 tests, 664 failures, 0 errors, 1 skipped.
+The 664 failures are the same stripped-media failures Pass 1 classified
+(identical per-module counts), plus 2 new passing tests in `:ui:design`
+(348 tests there, vs 346 in Pass 1). The pin tasks
+`:core:trust:verifyLauncherPin` / `verifyCurtainPin` were excluded for
+`:android:platform`, `:app` and `:tv:curtain` as in Pass 1.
+
+| Module | Task | Tests | Fail | Skip |
+| --- | --- | ---: | ---: | ---: |
+| adb/session | test | 58 | 0 | 1 |
+| adb/wire | test | 65 | 0 | 0 |
+| android/platform | testDebugUnitTest | 13 | 0 | 0 |
+| app (full) | testFullDebugUnitTest | 53 | 1 | 0 |
+| app (play) | testPlayDebugUnitTest | 51 | 1 | 0 |
+| build-logic/convention | test | 27 | 0 | 0 |
+| core/backup | test | 67 | 0 | 0 |
+| core/engine | test | 122 | 0 | 0 |
+| core/flows | test | 436 | 21 | 0 |
+| core/model | test | 4 | 0 | 0 |
+| core/ops | test | 57 | 0 | 0 |
+| core/planner | test | 173 | 0 | 0 |
+| core/probe | test | 41 | 5 | 0 |
+| core/registry | test | 52 | 0 | 0 |
+| core/spec | test | 180 | 1 | 0 |
+| core/trust | test | 51 | 7 | 0 |
+| e2e | test | 7 | 0 | 0 |
+| feature/backup | testDebugUnitTest | 67 | 0 | 0 |
+| feature/connect | testDebugUnitTest | 161 | 0 | 0 |
+| feature/launcher | testDebugUnitTest | 259 | 109 | 0 |
+| feature/manage | testDebugUnitTest | 348 | 0 | 0 |
+| feature/modules | testDebugUnitTest | 120 | 0 | 0 |
+| feature/setup | testDebugUnitTest | 475 | 464 | 0 |
+| testing/fake-adbd | test | 15 | 0 | 0 |
+| testing/fixtures | test | 21 | 0 | 0 |
+| tv/curtain | testDebugUnitTest | 16 | 0 | 0 |
+| ui/design | testDebugUnitTest | 348 | 55 | 0 |
+
+- `./gradlew checkModuleGraph`: passed.
+- `./gradlew :app:assembleFullDebug` with the two pin tasks excluded:
+  BUILD SUCCESSFUL. Same caveat as Pass 1: the APK lacks the stripped
+  launcher/curtain APKs and picture JPGs and must not ship from this tree.
+- `./gradlew :ui:design:lintDebug` (the touched module): BUILD SUCCESSFUL,
+  0 errors.
+- Python: `python3 -m unittest discover -s scripts/tests` ran 53 tests,
+  all passed. `bash scripts/tests/curtain-cues.sh` exited 0. `bash -n`
+  passes on every `scripts/*.sh`. `node --check` on the extracted script
+  of `site/tvs/index.html` passes.
+
+## What Pass 2 read fresh (all already guarded, nothing changed)
+
+- Every `!!` in main sources (18 sites): `DocumentTvRepository` decode
+  (wrapped in `runCatching` by `load()`), `OwnVersion.keep` (required
+  regex group), `SessionEnd.switchOff` (loop entered only when the host
+  is non-null), `HomeScreenMachine` (`sendsNew` guard), `ProblemReports
+  .collapseRepeats` (run-length invariant), `UndoOrder.undoOrder`
+  (`earliest` only emits records with a target), `DefaultPlanner`
+  (`list!!` only when `HelperLines.listed` — false for null),
+  `IndexRegistry.loadStored` (try/catch), `ProfileBundle` (brand groups
+  are non-empty with non-null brand by construction in `generate`).
+- Throwing collection calls in main sources: `first()`/`last()`/
+  `subList` in `joinWords` (size ≥ 2 guard), `TvPreview` dock hero
+  (`isNotEmpty` guard), `Rows` measure slots (fixed 3-slot contents),
+  `Narration` overflow (coerced ≥ 0), `SetupScreens` segments (non-empty
+  by construction); `getValue` in `AdbProber` (every key is in the
+  `sections` expected list, which throws `ProbeException` when missing),
+  `RestoreBundleReader` (manifest parse in try/catch), `DefaultPlanner`
+  curtain counts (key present by construction), `JournalStepR.
+  build`/`helperStepR` (`inside.maxOf` reached only after the arm record
+  is found in `inside`); `CurtainActivity.group` (`charAt(0)` after the
+  empty check).
+- String formatting: all 146 `msg`/`lookMsg` ICU call sites cross-checked
+  against their `strings.xml` definitions (every flag was an ICU plural
+  branch, an apostrophe, or a `String.format` at the show site — e.g.
+  `cyt_dock_row_removed` is formatted with `row + 1` where shown).
+  Positional `%` sites take matching types; both `<plurals>` callers pass
+  quantity and argument. No mismatch found.
+- Manual address entry: `isHomeAddress` (length, digit, ≤255 and RFC 1918
+  / link-local checks) behind the field's 3-dot enable rule.
+- Cold start: `CytApplication` → `AppGraph` (signer deferred off the main
+  thread) → `load()` guarded decode → `resolveStart` over the CRC-checked
+  journal. `FileJournal.parse` drops torn tails; `PlanId` reaches file
+  paths only from the app's own ids (Pass 1 item 3 stands).
+- `OperationService`: background `startForegroundService` wrapped in
+  `runCatching`; a failed start self-heals on the next run (the notice
+  returns to null between runs). `CytLog` is bounded (2,000-line ring,
+  5 × 1 MB files). `SecretBox`/`KeystoreAdbSigner`: load failure (incl.
+  invalidated key) falls back to re-provisioning with self-tests.
+  `Redactor` has no feeding call site that logs SSIDs or serials raw;
+  `Scrub` additionally masks IPv6 and MACs.
+- TV curtain: `Cue.parse` drops malformed cues (token regex, enum words,
+  0–999 range matching the planner's `CUE_MAX`); `Progress` guards
+  totals ≤ 0; both entry points require `WRITE_SECURE_SETTINGS`.
+- Manifests: exactly one exported activity in `:app`, its service and the
+  curtain's entries gated as Pass 1 recorded. Version 0.4.8 / code 30
+  agrees with `fastlane/metadata/android/en-US/changelogs/30.txt`.
+- Site: `site/tvs/tvs.json` is internally consistent (status counts match
+  the 540 TVs, every status/reason/soon id resolves, required arrays
+  present); the page script's unguarded field reads (`android`,
+  `codenames`, `models`) hold for all 540 entries.
+- TV-safety sweep (automated, against `Denylist` exact + prefix sets):
+  every `ask: false` profile package matching launcher / keyboard /
+  inputmethod / bluetooth / setup / systemui / hdmi / remote / wifi /
+  screensaver words was listed (46 hits). Each is either denylisted,
+  protected as the active IME/screensaver at plan time, a first-run-only
+  initializer, or upstream-curated data with no evidence of harm (e.g.
+  `com.amazon.wifilocker`, `com.google.android.partnersetup`). No entry
+  was changed and none was added to any list.
+
+## Found, not fixed
+
+1. **`RestoreBundleReader` has no production caller in this tree.** The
+   zip writer is wired (`ZipRestoreBundleWriter` via `AppGraph`); the
+   reader is exercised only by `:core:backup` tests. Importing a restore
+   zip on the phone appears to be unimplemented scope, not a reachable
+   defect: no screen offers it. Left as is.
+2. **Pass 1 items 1–5 stand unchanged.** Brand count wording (47 vs 48,
+   no counting rule in tree), two unused strings (blank channel
+   description, cosmetic), `PlanId` format check (no external input
+   reaches it), `SecretBox.open` empty-plaintext refusal (sealed key is
+   never empty), `:adb:pairing` empty by design. Pass 2 found no new
+   evidence against any of those dispositions.
+
+## Unverified (plainly)
+
+- No emulator, device or real-TV run (ordered). The dock-drag fix is
+  pinned by unit tests at the state level; the gesture itself (second
+  finger on the invisible row) was traced in code, not driven on a
+  device.
+- The 664 media failures were not re-run green; the picture/APK files do
+  not exist in this tree and creating placeholders is forbidden.
+- Release signing, the F-Droid build and the Play upload were not run.
+  Their Python unit tests pass (above).
+- App downgrade with a saved Navigation 3 back stack from a newer
+  version was reasoned about (destinations carry only validated ids from
+  disk state) but not exercised; no emulator run was made to test it.
+- Site pages were checked as data and by `node --check` only; no browser
+  rendering check was done.

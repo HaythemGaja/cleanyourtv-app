@@ -43,6 +43,25 @@ class DockEditorStateTest {
         assertEquals(2, s.rowCount)
     }
 
+    // Pass 2: the lifted row is invisible (alpha 0) but its Take out button still takes touches,
+    // so the one app being dragged can leave the list mid-drag (a second finger). The drag must
+    // end with it: dragBy reads apps.first()/last() for the clamp and throws on an empty list.
+    @Test fun takingOutTheDraggedAppEndsTheDrag() {
+        val s = DockEditorState(apps.take(1), 4)
+        s.dragging = apps[0].key
+        s.remove(apps[0].key)
+        assertEquals(emptyList(), s.apps)
+        assertNull(s.dragging)
+    }
+
+    @Test fun removingTheDraggedAppsRowEndsTheDrag() {
+        val s = DockEditorState(apps.take(8), 4)
+        s.dragging = apps[5].key
+        s.removeRow(1)
+        assertEquals(apps.take(4), s.apps)
+        assertNull(s.dragging)
+    }
+
     @Test fun movesStayOneListWithoutGaps() {
         val s = DockEditorState(apps.take(6), 4)
         s.moveToRow(0, 1)
